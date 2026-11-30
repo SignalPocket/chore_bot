@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.9.4')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.0')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,7 +659,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.9.4. Open /chores for fresh controls.'
+                    'Sprig has been updated to version 2.10.0. Open /chores for fresh controls.'
                     +'\nWhat’s new: '+chore_board.RELEASE_SUMMARY+'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
@@ -7766,8 +7766,9 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.execute("SELECT status FROM morning_triage_items ORDER BY position LIMIT 1").fetchone(),('claimed',))
 
     async def test_away_saved_owner_releases_current_occurrence_for_household_claim(self):
-        w=self.ui.workspace;day='2026-11-18';week=self.ui.week_key()
+        w=self.ui.workspace;day='2026-11-18'
         with self.clock(day+'T09:00:00'):
+            week=self.ui.week_key()
             self.ui.attendance.add(20,day,day,'away','Trip')
             for scope in ('assignment','week','occurrence'):
                 with self.subTest(scope=scope):
@@ -7885,6 +7886,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(panel.total_children_count,40)
             wire_labels=[getattr(c,'label',None) for c in panel.walk_children()]
             self.assertIn('Assign selected',wire_labels);self.assertIn('Skip selected',wire_labels);self.assertIn('One at a time',wire_labels)
+            self.assertIn('Keep all',wire_labels)
             self.assertTrue(next(c for c in panel.walk_children() if getattr(c,'label',None)=='Assign selected').disabled)
             batch=p.MorningBatch(owner,datetime(2026,11,18).date(),guild=Interaction(owner).guild)
             one=next(c for c in batch.children if getattr(c,'label',None)=='One at a time')
@@ -7947,6 +7949,26 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             p.reopen_morning_day(owner)
             expected={qid:self.ui.snapshot(qid) for qid in (2,)}
             self.assertEqual(p.apply_morning_batch(owner,day,(2,),expected,'keep'),(1,'1 chore kept.'))
+
+    async def test_morning_batch_keep_all_keeps_every_remaining_page_without_selection(self):
+        p=self.ui.planning;owner=301104023405199361;day=datetime(2026,11,18).date()
+        self.db.execute("UPDATE quests SET completed=0,frequency='daily'")
+        self.db.executemany("INSERT INTO quests(name,frequency,points) VALUES(?, 'daily', 1)",[(f'Extra chore {n}',) for n in range(9)])
+        self.db.commit()
+        with self.clock('2026-11-18T07:00:00'):
+            self.assertEqual(p.reopen_morning_day(owner),11)
+            before=self.db.execute('SELECT id,name,frequency,points,assigned_to,completed FROM quests ORDER BY id').fetchall()
+            view=p.MorningBatch(owner,day,guild=Interaction(owner).guild)
+            self.assertEqual(len(p.morning_pending(day)),11)
+            self.assertLessEqual(self.ui.workspace.render(view).total_children_count,40)
+            keep_all=next(c for c in view.children if getattr(c,'label',None)=='Keep all')
+            self.assertFalse(keep_all.disabled)
+            event=Interaction(owner)
+            await keep_all.callback(event)
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM morning_triage_items WHERE day=? AND status='pending'",(day.isoformat(),)).fetchone(),(0,))
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM morning_triage_items WHERE day=? AND status='kept'",(day.isoformat(),)).fetchone(),(11,))
+            self.assertEqual(self.db.execute('SELECT id,name,frequency,points,assigned_to,completed FROM quests ORDER BY id').fetchall(),before)
+            self.assertIn('complete',event.wire_result['view'].source.embed.title.lower())
 
     async def test_morning_assign_is_today_only_and_reschedule_preserves_future_owner(self):
         p=self.ui.planning;owner=301104023405199361

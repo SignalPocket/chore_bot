@@ -505,12 +505,13 @@ def install(ns, ui, w, lock):
             super().__init__(owner);today=timing.now().date();self.day=day if day==today else today;rows=morning_pending(self.day);size=10
             page=max(0,min(page,max((len(rows)-1)//size,0)));chunk=rows[page*size:(page+1)*size]
             self.page,self.done=page,not rows;available={q[0] for q in chunk};selected=tuple(qid for qid in selected if qid in available)
-            self.expected={q[0]:ui.snapshot(q[0]) for q in chunk};self.name_ids=[ui.workspace.ownership(q[0])[0] for q in chunk if ui.workspace.ownership(q[0])[0]]
+            self.expected={q[0]:ui.snapshot(q[0]) for q in chunk};all_expected={q[0]:ui.snapshot(q[0]) for q in rows};all_qids=tuple(all_expected)
+            self.name_ids=[ui.workspace.ownership(q[0])[0] for q in chunk if ui.workspace.ownership(q[0])[0]]
             self.recovery_context={'screen':'morning_batch','day':self.day.isoformat(),'page':page}
             if self.done:
                 self.embed=discord.Embed(title='Morning chore sort complete',description='No due chores remain in this sort. Run morning sort from /chores later to reload anything still due.',color=0x6B9B77)
                 self.button('Run again',lambda i:self.rerun(i),row=1);self.nav();return
-            self.embed=discord.Embed(title=f'Morning chore sort · {len(rows)} left',description='Select several chores on this page, then Skip, Keep, or assign them together. Assign uses one person for the whole selection. One at a time keeps the detailed Claim, Done, and Reschedule choices.',color=0x6B9B77)
+            self.embed=discord.Embed(title=f'Morning chore sort · {len(rows)} left',description='Select several chores on this page, then Skip, Keep, or assign them together. Keep all accepts every remaining chore across every page without changing it. Assign uses one person for the whole selection. One at a time keeps the detailed Claim, Done, and Reschedule choices.',color=0x6B9B77)
             for qid,name,frequency,points in chunk:
                 current=ui.workspace.ownership(qid)[0]
                 self.embed.add_field(name=w.clean(name,100),value=f'{timing.label(frequency,qid)} · {points} points · '+(ui.workspace.person(current,guild) if current else 'Needs someone'),inline=False)
@@ -526,6 +527,13 @@ def install(ns, ui, w, lock):
             self.button('Assign selected',lambda i:w.present(i,MorningBatchAssign(owner,self.day,selected,{qid:self.expected[qid] for qid in selected},guild=i.guild,return_page=page)),row=1,disabled=not selected)
             self.button('Skip selected',lambda i:apply(i,'skip'),row=1,disabled=not selected)
             self.button('Keep selected',lambda i:apply(i,'keep'),row=1,disabled=not selected)
+            async def keep_all(i):
+                await i.response.defer()
+                async with lock:changed,notice=apply_morning_batch(i.user.id,self.day,all_qids,all_expected,'keep')
+                view=MorningBatch(owner,self.day,page,guild=i.guild)
+                await w.present(i,view,notice)
+                if view.done:await publish_morning_summary()
+            self.button('Keep all',keep_all,row=1)
             self.button('Previous',lambda i:w.present(i,MorningBatch(owner,self.day,page-1,guild=i.guild)),row=2,disabled=page==0)
             self.button('Next',lambda i:w.present(i,MorningBatch(owner,self.day,page+1,guild=i.guild)),row=2,disabled=(page+1)*size>=len(rows))
             async def one_at_a_time(i):

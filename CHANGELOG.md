@@ -1,3 +1,8 @@
+# 2.10.0 - 2026-11-30
+
+- Add one-click **Keep all** to the morning review so every remaining due chore can stay unchanged without selecting or paging through the list.
+- Apply the existing owner check and stale-state preflight across the full remaining review before saving any item.
+
 # 2.9.4 - 2026-11-20
 
 - Let people use **Done** for their own due work while marked away, and let ginaria use **Done for [person]**.

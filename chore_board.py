@@ -16,9 +16,9 @@ ACTION_ACK_SECONDS = 1.0
 REVIEW_OWNER_ID = 301104023405199361
 
 
-APP_VERSION = '2.9.4'
+APP_VERSION = '2.10.0'
 # Keep this to one short sentence describing changes since the previous release.
-RELEASE_SUMMARY = 'Show Away status clearly and let people record due work with explanatory coverage feedback.'
+RELEASE_SUMMARY = 'Let ginaria keep the entire morning chore list as is with one Keep all button.'
 UPDATE_NOTICE = f'Sprig has been updated to version {APP_VERSION}. Open /chores for fresh controls.'
 
 
