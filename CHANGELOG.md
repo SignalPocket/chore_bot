@@ -1,3 +1,7 @@
+# 2.10.3 - 2026-12-01
+
+- Update the checklist in one response when an individual step saves promptly. Acknowledge slower saves first if they are waiting on other work.
+
 # 2.10.2 - 2026-12-01
 
 - Fix checklist button emojis that Discord rejected when opening a required checklist from **Quick Done** or a chore card.

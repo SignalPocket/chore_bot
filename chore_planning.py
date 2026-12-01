@@ -89,19 +89,27 @@ def install(ns, ui, w, lock):
                 picker=discord.ui.Select(placeholder='Select all finished steps; unselect to undo',min_values=0,max_values=len(items),row=0,options=[discord.SelectOption(label=item,value=str(idx),default=idx in done) for idx,item in enumerate(items)])
                 async def change(i):
                     if not await self.interaction_check(i):return
-                    await i.response.defer()
-                    async with lock:
-                        ns['reset_due_quests']()
-                        current=(ui.snapshot(qid),plan(qid),cycle(qid),sorted(checked(qid)))
-                        if current!=self.expected or w.raw_ownership(qid)[0]!=str(owner) or not timing.ready(qid):text='This occurrence or checklist changed. Review its current progress.'
-                        else:
-                            values={int(v) for v in picker.values}
+                    values={int(v) for v in picker.values}
+
+                    async def save_checks():
+                        async with lock:
+                            ns['reset_due_quests']()
+                            current=(ui.snapshot(qid),plan(qid),cycle(qid),sorted(checked(qid)))
+                            if current!=self.expected or w.raw_ownership(qid)[0]!=str(owner) or not timing.ready(qid):
+                                return 'This occurrence or checklist changed. Review its current progress.'
                             if not values.issubset(set(range(len(items)))):text='Choose valid checklist steps.'
                             else:
                                 with db:
                                     db.execute('DELETE FROM checklist_checks WHERE quest_id=? AND cycle=?',(qid,self.expected[2]))
                                     db.executemany('INSERT INTO checklist_checks VALUES(?,?,?,?)',[(qid,self.expected[2],idx,str(owner)) for idx in values])
                                 text=f'{len(values)}/{len(items)} steps checked. Mark the chore Done when finished.'
+                            return text
+
+                    save=asyncio.create_task(save_checks())
+                    finished,_=await asyncio.wait({save},timeout=1.0)
+                    if not finished:
+                        await i.response.defer()
+                    text=await save
                     await w.present(i,Checklist(owner,qid,i.guild,back),text)
                 picker.callback=change;self.step_picker=picker
                 self.step_buttons=[]

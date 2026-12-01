@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.2')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.3')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,8 +659,8 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.2. Open /chores for fresh controls.'
-                    +'\nWhat’s new: Fixed checklist buttons so chores with required steps can be marked Done.'
+                    'Sprig has been updated to version 2.10.3. Open /chores for fresh controls.'
+                    +'\nWhat’s new: Individual checklist taps update faster.'
                     +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
@@ -7458,6 +7458,8 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
                                  ['✅']*index+['⬜']*(len(steps)-index))
                 event=Interaction()
                 await self.activate(panel,step,event)
+                self.assertFalse(event.response.acknowledged)
+                self.assertIsNone(event.result)
                 panel=self.rendered(event)
             self.assertTrue(planning.complete(1))
             event=Interaction()
@@ -7465,6 +7467,32 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.execute('SELECT quest_id,user_id FROM completion_log').fetchall(),[(1,'10')])
             self.assertEqual(self.db.execute("SELECT points FROM users WHERE id='10'").fetchone(),(5,))
             self.assertEqual(self.db.execute('SELECT completed FROM quests WHERE id=1').fetchone(),(1,))
+
+    async def test_checklist_tap_defers_while_waiting_for_mutation_lock(self):
+        w=self.ui.workspace
+        planning=self.ui.planning
+        with self.clock('2026-12-01T10:52:00'):
+            planning.save_plan(2,'','First step\nSecond step',planning.plan(2))
+            panel=w.render(planning.Checklist(10,2))
+            event=Interaction()
+            acknowledged=asyncio.Event()
+            original_defer=event.response.defer
+
+            async def defer():
+                await original_defer()
+                acknowledged.set()
+
+            event.response.defer=defer
+            async with self.ui.mutation_lock:
+                tap=asyncio.create_task(self.activate(panel,'First step',event))
+                await asyncio.wait_for(acknowledged.wait(),timeout=3)
+                self.assertEqual(planning.checked(2),set())
+                self.assertIsNone(event.result)
+            await tap
+            self.assertEqual(planning.checked(2),{0})
+            self.assertIsNone(event.response.wire_payload)
+            self.assertIsNotNone(event.result)
+            self.assertFalse(self.db.execute('SELECT id FROM completion_log').fetchall())
 
     async def test_channel_roster_new_accounts_and_separate_defaults(self):
         w=self.ui.workspace
