@@ -402,7 +402,7 @@ def install(ns, ui, w, lock):
             self.done=item is None
             if self.done:
                 self.embed=discord.Embed(title='Morning chore sort complete',description=(notice+'\n' if notice else '')+f'All {total} due chore'+('s are' if total!=1 else ' is')+' sorted. Sprig will post the household list after 8:00 a.m. Eastern, or now if it is already later.',color=0x6B9B77);return
-            qid,name,frequency,points=item;owner=ui.workspace.ownership(qid)[0]
+            qid,name,frequency,points=item;owner=ui.workspace.raw_ownership(qid)[0]
             self.qid,self.expected=qid,ui.snapshot(qid)
             done_count=total-remaining
             self.embed=discord.Embed(title=f'Morning chore sort · {done_count+1} of {total}',description=(notice+'\n\n' if notice else '')+f'**{name}**\n{timing.label(frequency,qid)} · {points} points\nCurrent owner: {ui.workspace.person(owner) if owner else "Needs someone"}\n\n**Keep** accepts this chore without changing it. **Skip** skips this occurrence. Sprig will open the next due chore automatically.',color=0x6B9B77)
@@ -429,10 +429,13 @@ def install(ns, ui, w, lock):
                             notice=ui.workspace.skip_occurrence(i.user.id,qid,self.expected)
                             if notice.startswith('Occurrence skipped'):finish_morning_item(self.day,qid,'skipped')
                     else:
-                        responsible=ui.workspace.ownership(qid)[0] or str(i.user.id)
+                        # Attendance may release this occurrence for coverage, but
+                        # Done must still credit its saved owner.  The protected
+                        # completion callback applies the same raw-owner rule.
+                        responsible=ui.workspace.raw_ownership(qid)[0] or str(i.user.id)
                         if not complete(qid):notice='Finish the checklist before marking this chore Done.'
                         else:
-                            if not ui.workspace.ownership(qid)[0]:assign_morning_occurrence(i.user.id,qid,responsible,self.expected)
+                            if not ui.workspace.raw_ownership(qid)[0]:assign_morning_occurrence(i.user.id,qid,responsible,self.expected)
                             context=ui.Context(i);context.completion_user_id=responsible;context.allow_proxy_completion=True
                             await bot.get_command('done').callback(context,qid);notice='\n'.join(context.messages)
                             if db.execute('SELECT completed FROM quests WHERE id=?',(qid,)).fetchone()==(1,):finish_morning_item(self.day,qid,'done')

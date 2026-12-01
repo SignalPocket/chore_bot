@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.0')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.1')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,8 +659,9 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.0. Open /chores for fresh controls.'
-                    +'\nWhat’s new: '+chore_board.RELEASE_SUMMARY+'\nAnnounced '+stamp+' (Eastern time).')
+                    'Sprig has been updated to version 2.10.1. Open /chores for fresh controls.'
+                    +'\nWhat’s new: AM and PM chore completions in morning review now credit the saved responsible person.'
+                    +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
 
@@ -5327,7 +5328,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.execute('SELECT completed FROM quests WHERE id=2').fetchone(),(0,))
 
 
-    async def test_v2_inline_done_rejects_wrong_person_away_and_stale_ownership(self):
+    async def test_v2_inline_done_rejects_wrong_person_and_stale_ownership_but_allows_away_owner(self):
         with self.clock('2026-10-20T10:00:00'):
             self.db.execute("INSERT INTO claims VALUES(1,'10')");self.db.commit()
             w=self.ui.workspace;panel=w.render(w.Browse(10,'mine'))
@@ -5338,11 +5339,15 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.db.execute("UPDATE claims SET user_id='20' WHERE quest_id=1");self.db.commit()
             await button.callback(Interaction())
             self.assertEqual(self.db.execute('SELECT COUNT(*) FROM completion_log').fetchone(),(0,))
+            self.db.execute("UPDATE claims SET user_id='10' WHERE quest_id=1");self.db.commit()
             self.ui.attendance.add(10,'2026-10-20','2026-10-20','away')
             away=w.render(w.Browse(10,'mine'))
-            buttons=[c for c in away.walk_children() if getattr(c,'label',None)=='Done']
-            self.assertEqual(buttons,[])
-            self.assertFalse(away.source.quick_rows)
+            done=self.row_action(away,'Fill dishwasher')
+            self.assertEqual(done.label,'Done')
+            self.assertFalse(done.disabled)
+            await done.callback(Interaction())
+            self.assertEqual(self.db.execute("SELECT points FROM users WHERE id='10'").fetchone(),(5,))
+            self.assertEqual(self.db.execute('SELECT quest_id,user_id,actor_id FROM completion_log').fetchall(),[(1,'10','10')])
 
 
     async def test_v2_early_and_next_week_rows_offer_details_not_done(self):
@@ -8034,6 +8039,21 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.execute("SELECT day FROM occurrence_moves WHERE quest_id=(SELECT id FROM quests WHERE name='Move me')").fetchone(),('2026-11-19',))
             self.assertIn('complete',event.response.payload['view'].embed.title.lower())
             self.assertEqual(self.db.execute("SELECT COUNT(*) FROM morning_triage_items WHERE status='pending'").fetchone(),(0,))
+
+    async def test_morning_done_credits_saved_away_owner_for_daily_am_chore(self):
+        p=self.ui.planning;owner=301104023405199361
+        self.db.execute("UPDATE quests SET frequency='daily-am',assigned_to='10',completed=0 WHERE id=1")
+        self.db.execute("UPDATE quests SET completed=1,frequency='one-time' WHERE id=2")
+        self.db.commit()
+        with self.clock('2026-11-18T06:00:00'):
+            self.ui.attendance.add(10,'2026-11-18','2026-11-18','away')
+            view=p.MorningTriage()
+            self.assertIn('Current owner: <@10>',view.embed.description)
+            done=next(c for c in view.children if getattr(c,'label',None)=='Done')
+            event=Interaction(owner);await done.callback(event)
+            self.assertEqual(self.db.execute('SELECT completed FROM quests WHERE id=1').fetchone(),(1,))
+            self.assertEqual(self.db.execute('SELECT quest_id,user_id,actor_id FROM completion_log').fetchall(),[(1,'10',str(owner))])
+            self.assertEqual(self.db.execute("SELECT status FROM morning_triage_items WHERE quest_id=1").fetchone(),('done',))
 
     async def test_morning_skip_leaves_due_chore_and_owner_unchanged(self):
         p=self.ui.planning;owner=301104023405199361

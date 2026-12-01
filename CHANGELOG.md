@@ -1,3 +1,9 @@
+# 2.10.1 - 2026-12-01
+
+- Keep AM/PM **Done** tied to the saved responsible person in the one-at-a-time morning review, even when attendance temporarily releases the occurrence for household coverage.
+- Restore the saved owner’s inline **Done** action on the legacy **My chores** list while they are marked Away.
+- Preserve the exact occurrence, points recipient, audit actor, attendance, and future responsibility; no automatic reassignment is performed.
+
 # 2.10.0 - 2026-11-30
 
 - Add one-click **Keep all** to the morning review so every remaining due chore can stay unchanged without selecting or paging through the list.

@@ -1058,7 +1058,11 @@ def install(ns, ui, lock):
             selected = []
             for q in records:
                 uid, scope = ownership(q[0], offset)
-                own, due = uid == str(owner), not q[5] and ready(q[0])
+                # Attendance releases a current occurrence for household coverage,
+                # but it must not hide the responsible person's saved work from
+                # their own list. They still need the inline Done path while Away.
+                mine_uid = raw_ownership(q[0], offset)[0] if offset == 0 else uid
+                own, due = mine_uid == str(owner), not q[5] and ready(q[0])
                 inweek = q[2] not in WEEKLY_FREQUENCIES or timing.in_week(q[2], ui.week_start(offset)) or (offset == 0 and due)
                 if area == 'mine':
                     future_own = ownership(q[0], 1)[0] == str(owner) or ui.repeating.in_week(owner,q[0],1) or ui.repeating.in_week(owner,q[0],0) or ui.dated.in_week(owner,q[0],offset) or ui.dated.in_week(owner,q[0],1)
@@ -1121,7 +1125,7 @@ def install(ns, ui, lock):
             page = min(max(page, 0), max((len(rendered)-1)//size, 0))
             self.state['page'] = page
             memory[(owner, area)] = dict(self.state)
-            self.name_ids=[ownership(q[0],offset)[0] for q in selected]
+            self.name_ids=[(raw_ownership(q[0],offset) if area=='mine' and offset==0 else ownership(q[0],offset))[0] for q in selected]
             self.rebuild=lambda:Browse(owner,**self.state,guild=guild)
             self.recovery_context={'screen':'browse','state':dict(self.state),'list_size':size}
             back = lambda: Browse(owner, **self.state, guild=guild)
