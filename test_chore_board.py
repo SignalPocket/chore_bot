@@ -625,7 +625,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             step=next(c for c in panel.walk_children() if hasattr(c,'_sprig_checklist_step'))
             self.assertEqual(step.label,item)
             self.assertEqual(step.style,discord.ButtonStyle.secondary)
-            self.assertEqual(str(step.emoji),'☐')
+            self.assertEqual(str(step.emoji),'⬜')
             month=w.render(p.Calendar(10,day=self.ui.timing.now().date(),mode='month'))
             self.assertEqual(sum(getattr(c,'label',None)=='Next >' for c in month.walk_children()),1)
             self.assertLessEqual(month.total_children_count,40)
@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.1')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.2')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,8 +659,8 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.1. Open /chores for fresh controls.'
-                    +'\nWhat’s new: AM and PM chore completions in morning review now credit the saved responsible person.'
+                    'Sprig has been updated to version 2.10.2. Open /chores for fresh controls.'
+                    +'\nWhat’s new: Fixed checklist buttons so chores with required steps can be marked Done.'
                     +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
@@ -7431,6 +7431,40 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             await done.callback(Interaction())
             self.assertEqual(self.db.execute('SELECT COUNT(*) FROM completion_log WHERE quest_id=1').fetchone(),(1,))
             self.assertEqual(self.db.execute("SELECT points FROM users WHERE id='10'").fetchone(),(5,))
+
+    async def test_quick_done_am_dishwasher_checklist_payload_and_completion(self):
+        w=self.ui.workspace
+        planning=self.ui.planning
+        with self.clock('2026-12-01T10:52:00'):
+            self.db.execute("UPDATE quests SET frequency='daily-am',assigned_to='10' WHERE id=1")
+            self.db.commit()
+            steps=('Load dishes','Add detergent','Start dishwasher')
+            planning.save_plan(1,'', '\n'.join(steps),planning.plan(1))
+            event=Interaction()
+            await self.activate(w.render(w.Chores(10)),'Quick Done',event)
+            quick=self.rendered(event)
+            event=Interaction()
+            dishwasher=next(section for section in quick.walk_children()
+                            if isinstance(section,discord.ui.Section) and 'Fill dishwasher' in section.children[0].content)
+            await dishwasher.accessory.callback(event)
+            panel=self.rendered(event)
+            self.assertFalse(self.db.execute('SELECT id FROM completion_log').fetchall())
+            for index,step in enumerate(steps):
+                components=panel.to_components()
+                wire_rows=[row for row in components if row.get('type')==1]
+                wire_rows.extend(row for container in components for row in container.get('components',[]) if row.get('type')==1)
+                wire_buttons={item.get('label'):item for row in wire_rows for item in row['components']}
+                self.assertEqual([wire_buttons[name]['emoji']['name'] for name in steps],
+                                 ['✅']*index+['⬜']*(len(steps)-index))
+                event=Interaction()
+                await self.activate(panel,step,event)
+                panel=self.rendered(event)
+            self.assertTrue(planning.complete(1))
+            event=Interaction()
+            await self.activate(panel,'Done',event)
+            self.assertEqual(self.db.execute('SELECT quest_id,user_id FROM completion_log').fetchall(),[(1,'10')])
+            self.assertEqual(self.db.execute("SELECT points FROM users WHERE id='10'").fetchone(),(5,))
+            self.assertEqual(self.db.execute('SELECT completed FROM quests WHERE id=1').fetchone(),(1,))
 
     async def test_channel_roster_new_accounts_and_separate_defaults(self):
         w=self.ui.workspace

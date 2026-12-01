@@ -111,7 +111,7 @@ def install(ns, ui, w, lock):
                         picker._values=[str(v) for v in sorted(values)]
                         await change(i)
                     button=self.button(item,toggle,row=index//5,primary=index in done)
-                    button.emoji='\u2611' if index in done else '\u2610'
+                    button.emoji='✅' if index in done else '⬜'
                     button.style=discord.ButtonStyle.success if index in done else discord.ButtonStyle.secondary
                     button._sprig_checklist_step=index
                     self.step_buttons.append(button)

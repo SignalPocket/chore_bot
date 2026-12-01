@@ -1,3 +1,7 @@
+# 2.10.2 - 2026-12-01
+
+- Fix checklist button emojis that Discord rejected when opening a required checklist from **Quick Done** or a chore card.
+
 # 2.10.1 - 2026-12-01
 
 - Keep AM/PM **Done** tied to the saved responsible person in the one-at-a-time morning review, even when attendance temporarily releases the occurrence for household coverage.
