@@ -1,3 +1,7 @@
+# 2.10.4 - 2026-12-08
+
+- Add the missing **Keep all** button to the morning review DM so the owner can finish the review with every remaining chore left as is.
+
 # 2.10.3 - 2026-12-01
 
 - Update the checklist in one response when an individual step saves promptly. Acknowledge slower saves first if they are waiting on other work.

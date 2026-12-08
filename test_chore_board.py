@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.3')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.4')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,8 +659,8 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.3. Open /chores for fresh controls.'
-                    +'\nWhat’s new: Individual checklist taps update faster.'
+                    'Sprig has been updated to version 2.10.4. Open /chores for fresh controls.'
+                    +'\nWhat’s new: Keep all is now available directly in the morning review DM.'
                     +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
@@ -7928,6 +7928,34 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         sent=dm.send.call_args.kwargs
         self.assertIsInstance(sent['view'],p.MorningTriage)
         self.assertEqual(self.db.execute('SELECT dm_status,dm_message_id FROM morning_triage_days').fetchone(),('sent','600'))
+
+    async def test_morning_dm_keep_all_finishes_remaining_chores_without_changing_them(self):
+        planning=self.ui.planning
+        owner=301104023405199361
+        dm=SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=600)))
+        with self.clock('2026-11-18T06:00:00'),patch.object(self.app.bot,'get_user',return_value=dm):
+            await planning.send_morning_triage()
+            view=dm.send.call_args.kwargs['view']
+            self.assertTrue(view.is_persistent())
+            keep_all=next(button for button in view.children if button.label=='Keep all')
+            await keep_all.callback(Interaction(10))
+            self.assertEqual(self.db.execute('SELECT status FROM morning_triage_items').fetchall(),[('pending',),('pending',)])
+
+            self.db.execute("UPDATE quests SET points=9 WHERE id!=?",(view.qid,));self.db.commit()
+            stale=Interaction(owner)
+            await keep_all.callback(stale)
+            refreshed=stale.result['view']
+            self.assertIn('changed',refreshed.embed.description)
+            self.assertEqual(self.db.execute('SELECT status FROM morning_triage_items').fetchall(),[('pending',),('pending',)])
+
+            before=self.db.execute('SELECT * FROM quests ORDER BY id').fetchall()
+            event=Interaction(owner)
+            await next(button for button in refreshed.children if button.label=='Keep all').callback(event)
+            self.assertTrue(event.result['view'].done)
+            self.assertIn('2 chores kept',event.result['view'].embed.description)
+            self.assertEqual(self.db.execute('SELECT status FROM morning_triage_items').fetchall(),[('kept',),('kept',)])
+            self.assertEqual(self.db.execute('SELECT * FROM quests ORDER BY id').fetchall(),before)
+            self.assertEqual(self.db.execute('SELECT shared_status FROM morning_triage_days').fetchone(),('pending',))
 
     async def test_dashboard_owner_can_rerun_morning_sort_without_replaying_deliveries(self):
         p=self.ui.planning;w=self.ui.workspace;owner=301104023405199361

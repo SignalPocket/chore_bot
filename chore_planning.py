@@ -404,25 +404,33 @@ def install(ns, ui, w, lock):
     class MorningTriage(discord.ui.View):
         def __init__(self,day=None,notice=''):
             super().__init__(timeout=None)
-            self.day=day or timing.now().date();key=ensure_morning_day(self.day);item=morning_item(self.day)
+            self.day=day or timing.now().date()
+            key=ensure_morning_day(self.day)
+            pending=morning_pending(self.day)
+            item=pending[0] if pending else None
             total=db.execute('SELECT COUNT(*) FROM morning_triage_items WHERE day=?',(key,)).fetchone()[0]
-            remaining=db.execute("SELECT COUNT(*) FROM morning_triage_items WHERE day=? AND status='pending'",(key,)).fetchone()[0]
+            remaining=len(pending)
             self.done=item is None
             if self.done:
                 self.embed=discord.Embed(title='Morning chore sort complete',description=(notice+'\n' if notice else '')+f'All {total} due chore'+('s are' if total!=1 else ' is')+' sorted. Sprig will post the household list after 8:00 a.m. Eastern, or now if it is already later.',color=0x6B9B77);return
             qid,name,frequency,points=item;owner=ui.workspace.raw_ownership(qid)[0]
-            self.qid,self.expected=qid,ui.snapshot(qid)
+            all_expected={row[0]:ui.snapshot(row[0]) for row in pending}
+            self.qid,self.expected=qid,all_expected[qid]
             done_count=total-remaining
-            self.embed=discord.Embed(title=f'Morning chore sort · {done_count+1} of {total}',description=(notice+'\n\n' if notice else '')+f'**{name}**\n{timing.label(frequency,qid)} · {points} points\nCurrent owner: {ui.workspace.person(owner) if owner else "Needs someone"}\n\n**Keep** accepts this chore without changing it. **Skip** skips this occurrence. Sprig will open the next due chore automatically.',color=0x6B9B77)
+            self.embed=discord.Embed(title=f'Morning chore sort · {done_count+1} of {total}',description=(notice+'\n\n' if notice else '')+f'**{name}**\n{timing.label(frequency,qid)} · {points} points\nCurrent owner: {ui.workspace.person(owner) if owner else "Needs someone"}\n\n**Keep** accepts this chore as is. **Keep all** finishes the review and leaves every remaining chore as is. **Skip** skips this occurrence.',color=0x6B9B77)
             async def act(i,action):
                 if not await self.interaction_check(i):return
+                if action=='keep-all' and self.day!=timing.now().date():
+                    return await i.response.send_message('This morning review has expired. Open today’s review from /chores.',ephemeral=True)
                 if action=='assign':
                     view=MorningAssign(self.day,qid,self.expected)
                     return await i.response.edit_message(embed=view.embed,view=view,allowed_mentions=discord.AllowedMentions.none())
                 if action=='reschedule':return await i.response.send_modal(MorningMove(self.day,qid,self.expected))
                 await i.response.defer()
                 async with lock:
-                    if ui.snapshot(qid)!=self.expected:notice='This chore changed. Review it again.'
+                    if action=='keep-all':
+                        notice=keep_remaining_morning_chores(i.user.id,self.day,all_expected)
+                    elif ui.snapshot(qid)!=self.expected:notice='This chore changed. Review it again.'
                     elif action=='claim':
                         notice=assign_morning_occurrence(i.user.id,qid,i.user.id,self.expected)
                         if notice.startswith('Claimed'):finish_morning_item(self.day,qid,'claimed')
@@ -447,10 +455,12 @@ def install(ns, ui, w, lock):
                             context=ui.Context(i);context.completion_user_id=responsible;context.allow_proxy_completion=True
                             await bot.get_command('done').callback(context,qid);notice='\n'.join(context.messages)
                             if db.execute('SELECT completed FROM quests WHERE id=?',(qid,)).fetchone()==(1,):finish_morning_item(self.day,qid,'done')
-                    view=MorningTriage(self.day,notice)
+                    view=MorningTriage(self.day,notice) if action!='keep-all' or self.day==timing.now().date() else None
+                if view is None:
+                    return await i.followup.send(notice,ephemeral=True)
                 await i.edit_original_response(embed=view.embed,view=view,allowed_mentions=discord.AllowedMentions.none())
                 if view.done:await publish_morning_summary()
-            for label,action in [('Claim','claim'),('Assign','assign'),('Done','done'),('Keep','keep'),('Skip','skip'),('Reschedule','reschedule')]:
+            for label,action in [('Claim','claim'),('Assign','assign'),('Done','done'),('Keep','keep'),('Skip','skip'),('Reschedule','reschedule'),('Keep all','keep-all')]:
                 button=discord.ui.Button(label=label,style=discord.ButtonStyle.success if action in ('claim','done') else discord.ButtonStyle.danger if action=='skip' else discord.ButtonStyle.secondary,custom_id=f'sprig:morning:{self.day}:{qid}:{action}')
                 button.callback=lambda i,action=action:act(i,action);self.add_item(button)
         async def interaction_check(self,i):
@@ -462,6 +472,16 @@ def install(ns, ui, w, lock):
         key=day.isoformat() if hasattr(day,'isoformat') else str(day)
         pending={qid for qid, in db.execute("SELECT quest_id FROM morning_triage_items WHERE day=? AND status='pending'",(key,))}
         return bool(selected) and all(qid in pending and ui.snapshot(qid)==expected.get(qid) and not ui.is_archived(qid) and timing.ready(qid) for qid in selected)
+
+    def keep_remaining_morning_chores(actor,day,expected):
+        if day!=timing.now().date():
+            return 'This morning review has expired. Open today’s review from /chores.'
+        pending={qid for qid, in db.execute(
+            "SELECT quest_id FROM morning_triage_items WHERE day=? AND status='pending'",(day.isoformat(),))}
+        if pending!=expected.keys():
+            return 'The remaining chores changed. Review the refreshed list before trying again.'
+        _,notice=apply_morning_batch(actor,day,expected,expected,'keep')
+        return notice
 
     def apply_morning_batch(actor,day,selected,expected,action,target=None):
         selected=tuple(dict.fromkeys(int(qid) for qid in selected))
@@ -516,7 +536,8 @@ def install(ns, ui, w, lock):
             super().__init__(owner);today=timing.now().date();self.day=day if day==today else today;rows=morning_pending(self.day);size=10
             page=max(0,min(page,max((len(rows)-1)//size,0)));chunk=rows[page*size:(page+1)*size]
             self.page,self.done=page,not rows;available={q[0] for q in chunk};selected=tuple(qid for qid in selected if qid in available)
-            self.expected={q[0]:ui.snapshot(q[0]) for q in chunk};all_expected={q[0]:ui.snapshot(q[0]) for q in rows};all_qids=tuple(all_expected)
+            all_expected={q[0]:ui.snapshot(q[0]) for q in rows}
+            self.expected={q[0]:all_expected[q[0]] for q in chunk}
             self.name_ids=[ui.workspace.ownership(q[0])[0] for q in chunk if ui.workspace.ownership(q[0])[0]]
             self.recovery_context={'screen':'morning_batch','day':self.day.isoformat(),'page':page}
             if self.done:
@@ -540,7 +561,8 @@ def install(ns, ui, w, lock):
             self.button('Keep selected',lambda i:apply(i,'keep'),row=1,disabled=not selected)
             async def keep_all(i):
                 await i.response.defer()
-                async with lock:changed,notice=apply_morning_batch(i.user.id,self.day,all_qids,all_expected,'keep')
+                async with lock:
+                    notice=keep_remaining_morning_chores(i.user.id,self.day,all_expected)
                 view=MorningBatch(owner,self.day,page,guild=i.guild)
                 await w.present(i,view,notice)
                 if view.done:await publish_morning_summary()

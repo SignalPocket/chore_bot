@@ -2,6 +2,8 @@
 
 ## Morning sort
 
+The private morning Discord DM includes **Keep all** on each active review card. It finishes today's review with every remaining chore left as is. If the queue changed, the card refreshes for review before another attempt.
+
 Ginaria's `/chores` landing screen and Dashboard include **Run morning sort**. It reloads today's currently due chores without replaying either scheduled delivery. The batch list shows up to ten chores per page and supports multi-select **Assign selected**, **Skip selected**, and **Keep selected** actions. **Keep all** accepts every remaining chore across every page without changing chore state. Assign applies one person to every selected current occurrence while preserving future ownership. **One at a time** opens the existing detailed morning controls. Wrong-account and stale-state checks reject the action without a partial batch; **Keep all** validates the full remaining list before saving any item.
 
 Prepared 1.3.2 · October 22, 2026 · Local implementation, not deployed.
