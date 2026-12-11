@@ -1486,7 +1486,9 @@ def install(ns, ui, lock):
             controls=[b for b in source.children if isinstance(b,discord.ui.Button) and b.label not in ('Back','Dashboard','Refresh','Refresh / Resume')]
             main=[];secondary=[];signups=[];occasional=[]
             for item in controls:
-                if item.label in ('Claim','Done','Checklist','Skip this occurrence','Stuck / need help','Need help'):
+                if item is getattr(source,'proxy_done',None):
+                    main.append(item)
+                elif item.label in ('Claim','Done','Checklist','Skip this occurrence','Stuck / need help','Need help'):
                     copy=discord.ui.Button(label={'Skip this occurrence':'Skip','Stuck / need help':'Need help'}.get(item.label,item.label),style=item.style if item.label in ('Claim','Done') else discord.ButtonStyle.secondary,disabled=item.disabled)
                     copy.callback=getattr(item,'_sprig_recovery_callback',item.callback)
                     (main if item.label in ('Claim','Done','Checklist') else secondary).append(copy)
@@ -2143,13 +2145,17 @@ def install(ns, ui, lock):
             if owner==OWNER and proxy_uid and proxy_uid!=str(owner) and not q[5] and ready(qid) and offset==0:
                 async def confirm_proxy(i):
                     if not await self.interaction_check(i):return
+                    if ui.snapshot(qid)!=self.expected or raw_ownership(qid)[0]!=proxy_uid:
+                        return await present(i,card(),'This chore changed. Review the refreshed card.')
+                    if not ui.planning.complete(qid):
+                        return await present(i,ui.planning.Checklist(owner,qid,i.guild,card))
                     target_name=clean(person(proxy_uid,i.guild),100)
                     async def save(e):
                         if not await View(owner).interaction_check(e):return
                         async def change():
                             async with lock:
                                 ns['reset_due_quests']()
-                                if ui.snapshot(qid)!=self.expected:return 'This chore changed. Review the refreshed card.'
+                                if ui.snapshot(qid)!=self.expected or raw_ownership(qid)[0]!=proxy_uid:return 'This chore changed. Review the refreshed card.'
                                 context=ui.Context(e);context.completion_user_id=proxy_uid;context.allow_proxy_completion=True
                                 await bot.get_command('done').callback(context,qid)
                                 return '\n'.join(context.messages)
@@ -2159,7 +2165,7 @@ def install(ns, ui, lock):
                         await present(e,Card(owner,qid,back,e.guild,offset,notice=(await task)[:1800]))
                     text=f'Mark this occurrence done for **{target_name}**? They receive {q[3]} points and streak credit. The completion records that you marked it for them. This works even when they are marked away; their attendance and future responsibility stay unchanged.'
                     await present(i,Confirm(owner,'Mark done for '+target_name+'?',text,save,card))
-                self.button('Done for '+clean(person(proxy_uid,guild),55),confirm_proxy,row=0,primary=True)
+                self.proxy_done=self.button('Done for '+clean(person(proxy_uid,guild),55),confirm_proxy,row=0,primary=True)
             if not uid and proxy_uid != str(owner) and not q[5] and ready(qid) and offset == 0:
                 self.button('Claim',lambda i:claim_now(i,self,qid,self.expected,back),row=0,primary=True)
             if not q[5] and ready(qid) and offset==0 and q[2]!='one-time':
@@ -2744,7 +2750,7 @@ def install(ns, ui, lock):
                        '\n'
                        'After Done, the short confirmation stays until you choose **Back to chores**. **Undo** restores the work and removes its points. If something is stopping you, use **Need help** instead.\n'
                        '\n'
-                       'Ginaria can open another person’s currently due chore and choose **Done for [person]**. The confirmation names who receives the points and streak credit. The completion records who marked it done, and the same guarded bottom **Undo** restores the credited person’s state. Other household accounts cannot use this action.',
+                       'Ginaria can open another person’s currently due chore and choose **Done for [person]**. If steps remain, check them individually and choose **Done for [person]** again. The confirmation names who receives the points and streak credit. The completion records who marked it done, and the same guarded bottom **Undo** restores the credited person’s state. Other household accounts cannot use this action.',
      'Drop, reassign, or trade': 'Open the chore card, then **Actions…**.\n'
                                  '\n'
                                  '**Drop responsibility** gives up your responsibility without completing the '

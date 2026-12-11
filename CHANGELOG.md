@@ -1,3 +1,7 @@
+# 2.10.5 - 2026-12-11
+
+- Let Ginaria check individual steps for another person's due chore. **Done for** opens any unfinished checklist before asking for confirmation.
+
 # 2.10.4 - 2026-12-08
 
 - Add the missing **Keep all** button to the morning review DM so the owner can finish the review with every remaining chore left as is.

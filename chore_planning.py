@@ -80,12 +80,18 @@ def install(ns, ui, w, lock):
             ns['reset_due_quests']()
             q=chore(qid);items=steps(qid);done=checked(qid)
             back=back or (lambda:w.Card(owner,qid,guild=guild))
-            self.recovery_context={'screen':'checklist','qid':qid,'parent':w.recovery.bookmark(back())}
+            parent=back()
+            self.recovery_context={'screen':'checklist','qid':qid,'parent':w.recovery.bookmark(parent)}
             self.expected=(ui.snapshot(qid),plan(qid),cycle(qid),sorted(done))
             self.embed=discord.Embed(title='Checklist · '+w.clean(q[1],100) if q else 'Chore unavailable',description=f'**{len(done)}/{len(items)} steps complete** · Check steps below, then press Done. Points are awarded once; progress stays with this occurrence.',color=0x6B9B77)
             for idx,item in enumerate(items):self.embed.add_field(name=('☑ ' if idx in done else '☐ ')+w.clean(item,80),value='Checked' if idx in done else 'Not checked',inline=False)
             uid,_=w.raw_ownership(qid)
-            if q and not ui.is_archived(qid) and not q[5] and timing.ready(qid) and uid==str(owner) and items:
+            proxy=getattr(parent,'proxy_done',None) if isinstance(parent,w.Card) and parent.owner==owner and parent.qid==qid else None
+            can_edit=q and items and not ui.is_archived(qid) and not q[5] and timing.ready(qid) and (uid==str(owner) or proxy)
+            if can_edit:
+                action=proxy.label if proxy else 'Done'
+                if proxy:
+                    self.embed.description=f'**{len(done)}/{len(items)} steps complete** · Check finished steps for **{w.clean(w.person(uid,guild),55)}**, then choose **{action}** and confirm.'
                 picker=discord.ui.Select(placeholder='Select all finished steps; unselect to undo',min_values=0,max_values=len(items),row=0,options=[discord.SelectOption(label=item,value=str(idx),default=idx in done) for idx,item in enumerate(items)])
                 async def change(i):
                     if not await self.interaction_check(i):return
@@ -95,14 +101,14 @@ def install(ns, ui, w, lock):
                         async with lock:
                             ns['reset_due_quests']()
                             current=(ui.snapshot(qid),plan(qid),cycle(qid),sorted(checked(qid)))
-                            if current!=self.expected or w.raw_ownership(qid)[0]!=str(owner) or not timing.ready(qid):
+                            if current!=self.expected or w.raw_ownership(qid)[0]!=uid or not timing.ready(qid):
                                 return 'This occurrence or checklist changed. Review its current progress.'
                             if not values.issubset(set(range(len(items)))):text='Choose valid checklist steps.'
                             else:
                                 with db:
-                                    db.execute('DELETE FROM checklist_checks WHERE quest_id=? AND cycle=?',(qid,self.expected[2]))
-                                    db.executemany('INSERT INTO checklist_checks VALUES(?,?,?,?)',[(qid,self.expected[2],idx,str(owner)) for idx in values])
-                                text=f'{len(values)}/{len(items)} steps checked. Mark the chore Done when finished.'
+                                    db.executemany('DELETE FROM checklist_checks WHERE quest_id=? AND cycle=? AND item=?',[(qid,self.expected[2],idx) for idx in done-values])
+                                    db.executemany('INSERT INTO checklist_checks VALUES(?,?,?,?)',[(qid,self.expected[2],idx,str(owner)) for idx in values-done])
+                                text=f'{len(values)}/{len(items)} steps checked. Choose {action} when finished.'
                             return text
 
                     save=asyncio.create_task(save_checks())
@@ -124,8 +130,10 @@ def install(ns, ui, w, lock):
                     button._sprig_checklist_step=index
                     self.step_buttons.append(button)
             elif not items:self.embed.add_field(name='No checklist yet',value='Use Estimate / checklist from the chore card to add steps.')
-            else:self.embed.add_field(name='View only',value='Only the person responsible for the current due occurrence can check or uncheck steps.')
-            if q and items and complete(qid) and not q[5] and not ui.is_archived(qid) and timing.ready(qid) and uid==str(owner):
+            else:self.embed.add_field(name='View only',value='The responsible person or Ginaria can check steps on a current, due chore with an assignee.')
+            if can_edit and complete(qid) and proxy:
+                self.button(proxy.label,proxy.callback,row=3,primary=True)
+            elif can_edit and complete(qid):
                 async def finish(i):
                     if not await self.interaction_check(i):return
                     await i.response.defer()

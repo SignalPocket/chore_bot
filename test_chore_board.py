@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.4')
+        self.assertEqual(chore_board.APP_VERSION,'2.10.5')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,7 +659,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.4. Open /chores for fresh controls.'
+                    'Sprig has been updated to version 2.10.5. Open /chores for fresh controls.'
                     +'\nWhat’s new: Keep all is now available directly in the morning review DM.'
                     +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
@@ -1895,6 +1895,48 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.db.execute("SELECT points,streak FROM users WHERE id='10'").fetchone(),(0,0))
             self.assertEqual(self.db.execute('SELECT completed FROM quests WHERE id=2').fetchone(),(0,))
             self.assertEqual(self.db.execute('SELECT actor,action FROM owner_action_log').fetchall(),[(str(owner),'correct_completion')])
+
+    async def test_proxy_checklist_rendered_steps_credit_and_away_status(self):
+        owner=301104023405199361
+        w,p=self.ui.workspace,self.ui.planning
+        with self.clock('2026-10-20T10:00:00'):
+            p.save_plan(2,'','First step\nSecond step',p.plan(2))
+            self.assertFalse(hasattr(p.Checklist(20,2),'step_buttons'))
+            await self.activate(w.render(p.Checklist(10,2)),'First step',Interaction(10))
+            self.ui.attendance.add(10,'2026-10-20','2026-10-20','away','Out')
+            def card():
+                return w.render(w.Card(owner,2,guild=Interaction(owner).guild))
+            opened=Interaction(owner)
+            await self.activate(card(),'Done for Person 10',opened)
+            panel=self.rendered(opened)
+            await self.activate(panel,'Second step',Interaction(20))
+            self.assertEqual(p.checked(2),{0})
+            checked=Interaction(owner)
+            await self.activate(panel,'Second step',checked)
+            self.assertEqual(dict(self.db.execute('SELECT item,checked_by FROM checklist_checks WHERE quest_id=2')),{0:'10',1:str(owner)})
+            request=Interaction(owner)
+            await self.activate(self.rendered(checked),'Done for Person 10',request)
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM completion_log').fetchone(),(0,))
+            await self.activate(self.rendered(request),'Cancel',Interaction(owner))
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM completion_log').fetchone(),(0,))
+            retry=Interaction(owner)
+            await self.activate(card(),'Done for Person 10',retry)
+            await self.activate(self.rendered(retry),'Confirm',Interaction(owner))
+            self.assertEqual(self.db.execute('SELECT user_id,actor_id FROM completion_log').fetchall(),[('10',str(owner))])
+            self.assertEqual(self.db.execute("SELECT points,streak FROM users WHERE id='10'").fetchone(),(10,1))
+            self.assertFalse(hasattr(p.Checklist(owner,2),'step_buttons'))
+
+    async def test_proxy_checklist_direct_access_rejects_reassignment(self):
+        owner=301104023405199361
+        w,p=self.ui.workspace,self.ui.planning
+        with self.clock('2026-10-20T10:00:00'):
+            p.save_plan(2,'','First step',p.plan(2))
+            opened=Interaction(owner)
+            await self.activate(w.render(w.Card(owner,2)),'Checklist',opened)
+            self.db.execute("UPDATE quests SET assigned_to='20' WHERE id=2")
+            self.db.commit()
+            await self.activate(self.rendered(opened),'First step',Interaction(owner))
+            self.assertEqual(p.checked(2),set())
 
     async def test_proxy_completion_cannot_bypass_owner_guard(self):
         context=self.ui.Context(Interaction(20));context.completion_user_id='10';context.allow_proxy_completion=True
