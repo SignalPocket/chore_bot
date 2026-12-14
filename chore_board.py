@@ -16,9 +16,9 @@ ACTION_ACK_SECONDS = 1.0
 REVIEW_OWNER_ID = 301104023405199361
 
 
-APP_VERSION = '2.10.5'
+APP_VERSION = '2.11.0'
 # Keep this to one short sentence describing changes since the previous release.
-RELEASE_SUMMARY = 'Keep all is now available directly in the morning review DM.'
+RELEASE_SUMMARY = 'Send today’s household chore list from the completed morning review.'
 UPDATE_NOTICE = f'Sprig has been updated to version {APP_VERSION}. Open /chores for fresh controls.'
 
 

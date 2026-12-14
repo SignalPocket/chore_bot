@@ -420,7 +420,12 @@ def install(ns, ui, w, lock):
             remaining=len(pending)
             self.done=item is None
             if self.done:
-                self.embed=discord.Embed(title='Morning chore sort complete',description=(notice+'\n' if notice else '')+f'All {total} due chore'+('s are' if total!=1 else ' is')+' sorted. Sprig will post the household list after 8:00 a.m. Eastern, or now if it is already later.',color=0x6B9B77);return
+                self.embed=discord.Embed(title='Morning chore sort complete',description=(notice+'\n' if notice else '')+f'All {total} due chore'+('s are' if total!=1 else ' is')+' sorted. Use Send today’s list to post the current sorted chores to the household channel.',color=0x6B9B77)
+                if self.day==timing.now().date():
+                    send=discord.ui.Button(label='Send today’s list',style=discord.ButtonStyle.primary,custom_id=f'sprig:morning:{self.day}:send-list')
+                    send.callback=lambda i:send_today_list(i,self.day)
+                    self.add_item(send)
+                return
             qid,name,frequency,points=item;owner=ui.workspace.raw_ownership(qid)[0]
             all_expected={row[0]:ui.snapshot(row[0]) for row in pending}
             self.qid,self.expected=qid,all_expected[qid]
@@ -550,6 +555,7 @@ def install(ns, ui, w, lock):
             self.recovery_context={'screen':'morning_batch','day':self.day.isoformat(),'page':page}
             if self.done:
                 self.embed=discord.Embed(title='Morning chore sort complete',description='No due chores remain in this sort. Run morning sort from /chores later to reload anything still due.',color=0x6B9B77)
+                self.button('Send today’s list',lambda i:send_today_list(i,self.day),row=1,primary=True)
                 self.button('Run again',lambda i:self.rerun(i),row=1);self.nav();return
             self.embed=discord.Embed(title=f'Morning chore sort · {len(rows)} left',description='Select several chores on this page, then Skip, Keep, or assign them together. Keep all accepts every remaining chore across every page without changing it. Assign uses one person for the whole selection. One at a time keeps the detailed Claim, Done, and Reschedule choices.',color=0x6B9B77)
             for qid,name,frequency,points in chunk:
@@ -590,13 +596,27 @@ def install(ns, ui, w, lock):
             async with lock:count=reopen_morning_day(i.user.id,self.day)
             await w.present(i,MorningBatch(self.owner,self.day,guild=i.guild),f'Reloaded {count} currently due chore'+('s.' if count!=1 else '.'))
 
-    async def publish_morning_summary():
+    async def send_today_list(i,day):
+        if i.user.id!=ns['REVIEW_OWNER_ID']:
+            return await i.response.send_message('Only ginaria can send the household list.',ephemeral=True)
+        if day!=timing.now().date():
+            return await i.response.send_message('This review has expired. Open today’s review from /chores.',ephemeral=True)
+        await i.response.defer(ephemeral=True,thinking=True)
+        sent=await publish_morning_summary(manual_day=day)
+        notice='Posted today’s list in the household chore channel.' if sent else 'Sprig could not confirm the post. Check the household chore channel before trying again.'
+        await i.followup.send(notice,ephemeral=True)
+
+    async def publish_morning_summary(*,manual_day=None):
         now=timing.now();key=now.date().isoformat();row=db.execute('SELECT completed_at,shared_status FROM morning_triage_days WHERE day=?',(key,)).fetchone()
-        if not row or not row[0] or now.hour<8 or row[1]!='pending':return False
+        if not row or not row[0] or row[1]=='sending':return False
+        if manual_day is None:
+            if now.hour<8 or row[1]!='pending':return False
+        elif manual_day!=now.date() or morning_pending(manual_day):
+            return False
         location=db.execute('SELECT guild_id,channel_id FROM chore_board WHERE singleton=1').fetchone()
         if not location:return False
         with db:
-            claimed=db.execute("UPDATE morning_triage_days SET shared_status='sending' WHERE day=? AND shared_status='pending'",(key,)).rowcount
+            claimed=db.execute("UPDATE morning_triage_days SET shared_status='sending' WHERE day=? AND shared_status=?",(key,row[1])).rowcount
         if not claimed:return False
         try:
             channel=bot.get_channel(int(location[1])) or await asyncio.wait_for(bot.fetch_channel(int(location[1])),timeout=5)
@@ -629,8 +649,11 @@ def install(ns, ui, w, lock):
     def register_morning_view(day,message_id):
         view=MorningTriage(day)
         key=(str(day),str(message_id),getattr(view,'qid',None))
-        if key in registered_morning or view.done:return
+        if key in registered_morning or not view.children:return
         bot.add_view(view,message_id=int(message_id))
+        if view.done:
+            registered_morning.add(key)
+            return
         first=MorningAssign(day,view.qid,view.expected)
         bot.add_view(first,message_id=int(message_id))
         for page in range(1,first.page_count):bot.add_view(MorningAssign(day,view.qid,view.expected,page),message_id=int(message_id))

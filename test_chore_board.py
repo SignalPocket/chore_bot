@@ -649,7 +649,7 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_notice_version_and_eastern_timestamp(self):
         import chore_board
         from datetime import timezone
-        self.assertEqual(chore_board.APP_VERSION,'2.10.5')
+        self.assertEqual(chore_board.APP_VERSION,'2.11.0')
         cases = (
             (datetime(2026,10,21,18,40,tzinfo=timezone.utc),'October 21, 2026 at 2:40 PM EDT'),
             (datetime(2026,12,2,2,5,tzinfo=timezone.utc),'December 1, 2026 at 9:05 PM EST'),
@@ -659,8 +659,8 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         for at, stamp in cases:
             with self.subTest(at=at):
                 self.assertEqual(chore_board.update_notice(at),
-                    'Sprig has been updated to version 2.10.5. Open /chores for fresh controls.'
-                    +'\nWhat’s new: Keep all is now available directly in the morning review DM.'
+                    'Sprig has been updated to version 2.11.0. Open /chores for fresh controls.'
+                    +'\nWhat’s new: Send today’s household chore list from the completed morning review.'
                     +'\nAnnounced '+stamp+' (Eastern time).')
         with self.assertRaises(ValueError):
             chore_board.update_notice(datetime(2026,10,21))
@@ -7944,6 +7944,32 @@ class BoardTests(unittest.IsolatedAsyncioTestCase):
         text=channel.send.call_args.args[0]
         self.assertIn('Today’s chores',text);self.assertIn('Fill dishwasher',text)
         self.assertEqual(self.db.execute('SELECT shared_status FROM morning_triage_days').fetchone(),('sent',))
+
+    async def test_send_today_list_from_completed_morning_review(self):
+        planning=self.ui.planning;owner=301104023405199361
+        self.db.execute("UPDATE quests SET completed=1,frequency='one-time' WHERE id=2");self.db.commit()
+        guild=SimpleNamespace(id=1,get_member=lambda uid:SimpleNamespace(display_name=f'Person {uid}'))
+        channel=SimpleNamespace(id=2,guild=guild,send=AsyncMock(return_value=SimpleNamespace(id=702)))
+        with self.clock('2026-11-18T06:00:00'),patch.object(self.app.bot,'get_channel',return_value=channel):
+            review=planning.MorningTriage()
+            await next(c for c in review.children if c.label=='Keep').callback(Interaction(owner))
+            dm=planning.MorningTriage()
+            batch=planning.MorningBatch(owner,guild=guild)
+            dm_send=next(c for c in dm.children if c.label=='Send today’s list')
+            batch_send=next(c for c in batch.children if c.label=='Send today’s list')
+            await dm_send.callback(Interaction(20))
+            channel.send.assert_not_awaited()
+            await dm_send.callback(Interaction(owner))
+            channel.send.assert_awaited_once()
+            self.assertIn('Fill dishwasher',channel.send.call_args.args[0])
+            self.assertEqual(channel.send.call_args.kwargs['allowed_mentions'].to_dict(),{'parse':[]})
+        with self.clock('2026-11-18T08:00:00'),patch.object(self.app.bot,'get_channel',return_value=channel):
+            self.assertFalse(await planning.publish_morning_summary())
+            await batch_send.callback(Interaction(owner))
+            self.assertEqual(channel.send.await_count,2)
+        with self.clock('2026-11-19T08:00:00'):
+            await dm_send.callback(Interaction(owner))
+        self.assertEqual(channel.send.await_count,2)
 
     async def test_morning_triage_after_eight_posts_only_when_last_item_is_sorted(self):
         p=self.ui.planning;owner=301104023405199361

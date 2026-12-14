@@ -1,3 +1,7 @@
+# 2.11.0 - 2026-12-14
+
+- Add **Send today’s list** to the completed morning review in the owner DM and `/chores`. It posts the current sorted chores to the household channel immediately.
+
 # 2.10.5 - 2026-12-11
 
 - Let Ginaria check individual steps for another person's due chore. **Done for** opens any unfinished checklist before asking for confirmation.
